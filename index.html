@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lo que nos falta</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: #060e1c;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+      font-family: 'Georgia', serif;
+      cursor: default;
+    }
+
+    /* Capas de canvas en orden z */
+    canvas {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+    }
+    #bgCanvas   { z-index: 0; }   /* luna, cielo, río, manglar */
+    #rainCanvas { z-index: 2; }   /* lluvia */
+
+    #scene {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 3;
+    }
+
+    .word {
+      position: absolute;
+      color: rgba(200, 230, 255, 0.88);
+      font-size: clamp(13px, 1.6vw, 20px);
+      font-style: italic;
+      letter-spacing: 0.12em;
+      cursor: pointer;
+      user-select: none;
+      text-shadow: 0 0 12px rgba(120, 190, 255, 0.7), 0 0 30px rgba(80, 140, 220, 0.35);
+      transition: color 0.2s, text-shadow 0.2s;
+      will-change: transform;
+      white-space: nowrap;
+    }
+    .word:hover {
+      color: rgba(230, 245, 255, 1);
+      text-shadow: 0 0 18px rgba(160, 220, 255, 0.95), 0 0 40px rgba(100, 170, 255, 0.6);
+    }
+
+    .flower-container {
+      position: absolute;
+      pointer-events: none;
+      transform: translate(-50%, -50%);
+      animation: flowerBirth 0.6s cubic-bezier(0.34,1.56,0.64,1) forwards,
+                 flowerFloat 4s ease-in-out 0.6s infinite alternate,
+                 flowerFade 6s ease-out 1s forwards;
+    }
+    .flower-label {
+      position: absolute;
+      bottom: -22px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 235, 200, 0.92);
+      font-size: clamp(10px, 1.2vw, 14px);
+      font-style: italic;
+      letter-spacing: 0.1em;
+      white-space: nowrap;
+      text-shadow: 0 0 8px rgba(255, 180, 100, 0.6);
+    }
+    @keyframes flowerBirth {
+      from { transform: translate(-50%,-50%) scale(0) rotate(-30deg); opacity:0; }
+      to   { transform: translate(-50%,-50%) scale(1) rotate(0deg);   opacity:1; }
+    }
+    @keyframes flowerFloat {
+      from { transform: translate(-50%,-50%) translateY(0px) rotate(-3deg); }
+      to   { transform: translate(-50%,-50%) translateY(-14px) rotate(3deg); }
+    }
+    @keyframes flowerFade {
+      0%  { opacity:1; } 70% { opacity:1; } 100% { opacity:0; }
+    }
+
+    #title {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(120, 170, 230, 0.3);
+      font-size: clamp(9px, 1vw, 12px);
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      z-index: 10;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="bgCanvas"></canvas>
+<canvas id="rainCanvas"></canvas>
+<div id="scene"></div>
+<div id="title">haz clic en las palabras &mdash; net.art</div>
+
+<script>
+// ════════════════════════════════════════════════════
+//  FONDO: CIELO · LUNA · RÍO · MANGLAR
+// ════════════════════════════════════════════════════
+const bgCanvas = document.getElementById('bgCanvas');
+const bgCtx    = bgCanvas.getContext('2d');
+
+let W, H, HORIZON, RIVER_TOP, RIVER_BOT;
+let moonGlow = 0;     // pulso suave de la luna
+let riverPhase = 0;   // animación del reflejo
+let ripples = [];     // ondas de lluvia en el río
+
+function resize() {
+  W = bgCanvas.width  = window.innerWidth;
+  H = bgCanvas.height = window.innerHeight;
+  HORIZON   = H * 0.58;
+  RIVER_TOP = HORIZON;
+  RIVER_BOT = H;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ── Árboles de manglar (raíces arqueadas) ───────────
+function drawMangroveTree(ctx, x, baseY, scale, flip) {
+  const s = scale;
+  const f = flip ? -1 : 1;
+  ctx.save();
+  ctx.translate(x, baseY);
+  ctx.scale(f * s, s);
+
+  // Tronco principal
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(4, -40, -2, -80, 6, -130);
+  ctx.lineWidth = 7 / s;
+  ctx.strokeStyle = 'rgba(12,28,18,0.95)';
+  ctx.stroke();
+
+  // Tronco secundario
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(-10, -35, 5, -75, -8, -120);
+  ctx.lineWidth = 5 / s;
+  ctx.stroke();
+
+  // Raíces arqueadas (prop roots)
+  const roots = [
+    { dx:-18, dy:-20, ex:-32, arcX:-10, arcY: 12 },
+    { dx: 20, dy:-25, ex: 38, arcX: 12, arcY:  8 },
+    { dx:-10, dy:-38, ex:-28, arcX:-6,  arcY: 22 },
+    { dx: 12, dy:-42, ex: 26, arcX:  8, arcY: 18 },
+    { dx:-28, dy:-15, ex:-44, arcX:-18, arcY:  5 },
+  ];
+  roots.forEach(r => {
+    ctx.beginPath();
+    ctx.moveTo(r.dx, r.dy);
+    ctx.quadraticCurveTo(r.arcX, r.arcY, r.ex, 2);
+    ctx.lineWidth = 2.5 / s;
+    ctx.strokeStyle = 'rgba(10,22,14,0.9)';
+    ctx.stroke();
+  });
+
+  // Copa: capas de follaje oscuro
+  const foliageColor = [
+    'rgba(8,35,18,0.92)',
+    'rgba(12,45,22,0.85)',
+    'rgba(6,28,15,0.88)',
+  ];
+  const clusters = [
+    { x:  6, y:-130, rx: 38, ry: 28 },
+    { x:-14, y:-118, rx: 30, ry: 22 },
+    { x: 22, y:-115, rx: 28, ry: 20 },
+    { x:  2, y:-148, rx: 24, ry: 18 },
+    { x:-20, y:-138, rx: 26, ry: 16 },
+  ];
+  clusters.forEach((c, i) => {
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, c.rx, c.ry, Math.PI * 0.1 * i, 0, Math.PI * 2);
+    ctx.fillStyle = foliageColor[i % 3];
+    ctx.fill();
+  });
+
+  ctx.restore();
+}
+
+// ── Dibujar escena completa ──────────────────────────
+function drawBackground() {
+  bgCtx.clearRect(0, 0, W, H);
+
+  // — Cielo con gradiente nocturno profundo —
+  const sky = bgCtx.createLinearGradient(0, 0, 0, HORIZON);
+  sky.addColorStop(0,   '#03070f');
+  sky.addColorStop(0.4, '#060e1c');
+  sky.addColorStop(0.75,'#0c1e3a');
+  sky.addColorStop(1,   '#0f2a45');
+  bgCtx.fillStyle = sky;
+  bgCtx.fillRect(0, 0, W, HORIZON);
+
+  // — Estrellas —
+  // (generadas en init, solo se dibujan)
+  stars.forEach(st => {
+    bgCtx.beginPath();
+    bgCtx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+    const twinkle = 0.4 + 0.5 * Math.abs(Math.sin(Date.now() * st.speed * 0.001 + st.phase));
+    bgCtx.fillStyle = `rgba(220,235,255,${twinkle * st.base})`;
+    bgCtx.fill();
+  });
+
+  // — Luna —
+  const moonX = W * 0.72;
+  const moonY = H * 0.18;
+  const moonR = Math.min(W, H) * 0.065;
+  moonGlow = (Math.sin(Date.now() * 0.0006) + 1) * 0.5;
+
+  // halo exterior
+  const halo = bgCtx.createRadialGradient(moonX, moonY, moonR * 0.8, moonX, moonY, moonR * 3.5);
+  halo.addColorStop(0,   `rgba(200,225,255,${0.10 + moonGlow * 0.06})`);
+  halo.addColorStop(0.4, `rgba(160,200,255,${0.06 + moonGlow * 0.04})`);
+  halo.addColorStop(1,   'rgba(100,160,220,0)');
+  bgCtx.fillStyle = halo;
+  bgCtx.beginPath();
+  bgCtx.arc(moonX, moonY, moonR * 3.5, 0, Math.PI * 2);
+  bgCtx.fill();
+
+  // disco lunar
+  const moonGrad = bgCtx.createRadialGradient(
+    moonX - moonR * 0.3, moonY - moonR * 0.3, moonR * 0.05,
+    moonX, moonY, moonR
+  );
+  moonGrad.addColorStop(0,   'rgba(245,252,255,1)');
+  moonGrad.addColorStop(0.5, 'rgba(210,232,252,0.97)');
+  moonGrad.addColorStop(1,   'rgba(170,205,240,0.9)');
+  bgCtx.beginPath();
+  bgCtx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+  bgCtx.fillStyle = moonGrad;
+  bgCtx.fill();
+
+  // sombra lunar (para darle volumen)
+  bgCtx.beginPath();
+  bgCtx.arc(moonX + moonR * 0.2, moonY + moonR * 0.1, moonR * 0.85, 0, Math.PI * 2);
+  bgCtx.fillStyle = 'rgba(8,20,50,0.08)';
+  bgCtx.fill();
+
+  // — Banda de niebla en el horizonte —
+  const fog = bgCtx.createLinearGradient(0, HORIZON - 40, 0, HORIZON + 40);
+  fog.addColorStop(0,   'rgba(30,70,100,0)');
+  fog.addColorStop(0.4, 'rgba(20,55,85,0.45)');
+  fog.addColorStop(1,   'rgba(10,30,55,0)');
+  bgCtx.fillStyle = fog;
+  bgCtx.fillRect(0, HORIZON - 40, W, 80);
+
+  // — Río / manglar: superficie del agua —
+  const riverGrad = bgCtx.createLinearGradient(0, RIVER_TOP, 0, RIVER_BOT);
+  riverGrad.addColorStop(0,   '#071525');
+  riverGrad.addColorStop(0.3, '#0a1e35');
+  riverGrad.addColorStop(0.7, '#061220');
+  riverGrad.addColorStop(1,   '#040d16');
+  bgCtx.fillStyle = riverGrad;
+  bgCtx.fillRect(0, RIVER_TOP, W, RIVER_BOT - RIVER_TOP);
+
+  // — Reflejo de la luna en el río —
+  riverPhase += 0.018;
+  const refX = moonX;
+  const refBaseY = RIVER_TOP + (H - RIVER_TOP) * 0.22;
+  const refLen = (H - RIVER_TOP) * 0.55;
+  for (let i = 0; i < 18; i++) {
+    const t = i / 18;
+    const yy = refBaseY + t * refLen;
+    const wobble = Math.sin(riverPhase + t * 8) * (3 + t * 12);
+    const ww = (6 + t * 28) * (0.7 + moonGlow * 0.3);
+    const alpha = (0.35 - t * 0.28) * (0.7 + moonGlow * 0.3);
+    bgCtx.beginPath();
+    bgCtx.ellipse(refX + wobble, yy, ww, 2.5, 0, 0, Math.PI * 2);
+    bgCtx.fillStyle = `rgba(200,228,255,${alpha})`;
+    bgCtx.fill();
+  }
+
+  // — Ondas de lluvia en el río —
+  ripples = ripples.filter(r => r.life > 0);
+  ripples.forEach(r => {
+    bgCtx.beginPath();
+    bgCtx.ellipse(r.x, r.y, r.radius, r.radius * 0.35, 0, 0, Math.PI * 2);
+    bgCtx.strokeStyle = `rgba(140,200,255,${r.life * 0.3})`;
+    bgCtx.lineWidth = 0.8;
+    bgCtx.stroke();
+    r.radius += 1.2;
+    r.life   -= 0.03;
+  });
+
+  // — Manglar: silueta de orilla + árboles —
+  // Orilla izquierda
+  bgCtx.beginPath();
+  bgCtx.moveTo(0, HORIZON);
+  bgCtx.bezierCurveTo(W*0.05, HORIZON-8, W*0.12, HORIZON+4, W*0.18, HORIZON-2);
+  bgCtx.bezierCurveTo(W*0.22, HORIZON-6, W*0.28, HORIZON+3, W*0.32, HORIZON);
+  bgCtx.lineTo(0, HORIZON);
+  bgCtx.closePath();
+  bgCtx.fillStyle = '#030e08';
+  bgCtx.fill();
+
+  // Orilla derecha
+  bgCtx.beginPath();
+  bgCtx.moveTo(W, HORIZON);
+  bgCtx.bezierCurveTo(W*0.95, HORIZON-6, W*0.88, HORIZON+4, W*0.78, HORIZON-3);
+  bgCtx.bezierCurveTo(W*0.72, HORIZON-8, W*0.68, HORIZON+2, W*0.65, HORIZON);
+  bgCtx.lineTo(W, HORIZON);
+  bgCtx.closePath();
+  bgCtx.fillStyle = '#030e08';
+  bgCtx.fill();
+
+  // Árboles de manglar — lado izquierdo
+  const leftTrees = [
+    { x: W*0.01,  sc: 1.1,  fl: false },
+    { x: W*0.06,  sc: 0.85, fl: true  },
+    { x: W*0.13,  sc: 1.0,  fl: false },
+    { x: W*0.20,  sc: 0.75, fl: true  },
+    { x: W*0.27,  sc: 0.9,  fl: false },
+    { x:-W*0.02,  sc: 0.7,  fl: true  },
+  ];
+  leftTrees.forEach(t => drawMangroveTree(bgCtx, t.x, HORIZON + 5, t.sc, t.fl));
+
+  // Árboles de manglar — lado derecho
+  const rightTrees = [
+    { x: W*0.99, sc: 1.05, fl: true  },
+    { x: W*0.93, sc: 0.9,  fl: false },
+    { x: W*0.86, sc: 1.1,  fl: true  },
+    { x: W*0.79, sc: 0.8,  fl: false },
+    { x: W*0.72, sc: 0.95, fl: true  },
+    { x: W*1.01, sc: 0.7,  fl: false },
+  ];
+  rightTrees.forEach(t => drawMangroveTree(bgCtx, t.x, HORIZON + 5, t.sc, t.fl));
+
+  // Silueta de vegetación baja entre árboles (izquierda)
+  bgCtx.beginPath();
+  bgCtx.moveTo(0, HORIZON + 6);
+  for (let i = 0; i <= 30; i++) {
+    const px = (i / 30) * W * 0.35;
+    const py = HORIZON + 6 - Math.abs(Math.sin(i * 1.3)) * 14 - Math.random() * 3;
+    bgCtx.lineTo(px, py);
+  }
+  bgCtx.lineTo(W * 0.35, HORIZON + 20);
+  bgCtx.lineTo(0, HORIZON + 20);
+  bgCtx.closePath();
+  bgCtx.fillStyle = 'rgba(3,12,6,0.95)';
+  bgCtx.fill();
+
+  // Silueta de vegetación baja entre árboles (derecha)
+  bgCtx.beginPath();
+  bgCtx.moveTo(W * 0.65, HORIZON + 6);
+  for (let i = 0; i <= 30; i++) {
+    const px = W * 0.65 + (i / 30) * W * 0.35;
+    const py = HORIZON + 6 - Math.abs(Math.sin(i * 1.5 + 2)) * 14 - Math.random() * 3;
+    bgCtx.lineTo(px, py);
+  }
+  bgCtx.lineTo(W, HORIZON + 20);
+  bgCtx.lineTo(W * 0.65, HORIZON + 20);
+  bgCtx.closePath();
+  bgCtx.fillStyle = 'rgba(3,12,6,0.95)';
+  bgCtx.fill();
+
+  requestAnimationFrame(drawBackground);
+}
+
+// Generar estrellas una sola vez
+const stars = [];
+for (let i = 0; i < 160; i++) {
+  stars.push({
+    x: Math.random() * window.innerWidth,
+    y: Math.random() * window.innerHeight * 0.55,
+    r: Math.random() * 1.3 + 0.2,
+    base: Math.random() * 0.55 + 0.2,
+    speed: Math.random() * 1.5 + 0.3,
+    phase: Math.random() * Math.PI * 2,
+  });
+}
+
+drawBackground();
+
+// Agregar ondas cuando caen gotas sobre el río
+function maybeRipple(x, y) {
+  if (y > RIVER_TOP + 10 && y < H - 5) {
+    ripples.push({ x, y, radius: 2, life: 1 });
+  }
+}
+
+// ════════════════════════════════════════════════════
+//  LLUVIA
+// ════════════════════════════════════════════════════
+const rainCanvas = document.getElementById('rainCanvas');
+const rCtx = rainCanvas.getContext('2d');
+
+function resizeRain() {
+  rainCanvas.width  = window.innerWidth;
+  rainCanvas.height = window.innerHeight;
+}
+resizeRain();
+window.addEventListener('resize', resizeRain);
+
+const drops = [];
+const DROP_COUNT = 130;
+for (let i = 0; i < DROP_COUNT; i++) {
+  drops.push({
+    x: Math.random() * window.innerWidth,
+    y: Math.random() * window.innerHeight,
+    len: Math.random() * 18 + 8,
+    speed: Math.random() * 3.5 + 1.5,
+    opacity: Math.random() * 0.35 + 0.1,
+    width: Math.random() * 1.2 + 0.3,
+  });
+}
+
+function drawRain() {
+  rCtx.clearRect(0, 0, rainCanvas.width, rainCanvas.height);
+  drops.forEach(d => {
+    const grad = rCtx.createLinearGradient(d.x, d.y, d.x, d.y + d.len);
+    grad.addColorStop(0,   `rgba(140,200,255,0)`);
+    grad.addColorStop(0.5, `rgba(160,210,255,${d.opacity})`);
+    grad.addColorStop(1,   `rgba(200,230,255,${d.opacity * 0.5})`);
+    rCtx.beginPath();
+    rCtx.moveTo(d.x, d.y);
+    rCtx.lineTo(d.x, d.y + d.len);
+    rCtx.strokeStyle = grad;
+    rCtx.lineWidth = d.width;
+    rCtx.stroke();
+
+    d.y += d.speed;
+    if (d.y > rainCanvas.height + d.len) {
+      maybeRipple(d.x, rainCanvas.height - 2);
+      d.y = -d.len;
+      d.x = Math.random() * rainCanvas.width;
+      d.opacity = Math.random() * 0.35 + 0.1;
+    }
+  });
+  requestAnimationFrame(drawRain);
+}
+drawRain();
+
+// ════════════════════════════════════════════════════
+//  PALABRAS
+// ════════════════════════════════════════════════════
+const VALUES = [
+  'empatía','amor','solidaridad','respeto','compasión',
+  'honestidad','gratitud','justicia','tolerancia','humildad',
+  'generosidad','lealtad','paciencia','bondad','esperanza',
+  'escucha','perdón','ternura','dignidad','cuidado',
+  'fraternidad','consciencia','valentía','igualdad','presencia',
+];
+
+const scene = document.getElementById('scene');
+const activeWords = [];
+let wordIdCounter = 0;
+
+function spawnWord() {
+  const id = wordIdCounter++;
+  const text = VALUES[Math.floor(Math.random() * VALUES.length)];
+  const x = Math.random() * (window.innerWidth - 160) + 60;
+  const speed = Math.random() * 0.55 + 0.25;
+  const delay = Math.random() * 1200;
+
+  setTimeout(() => {
+    const el = document.createElement('div');
+    el.className = 'word';
+    el.textContent = text;
+    el.dataset.id = id;
+    el.style.left = x + 'px';
+    el.style.top  = '-30px';
+    el.style.opacity = '0';
+    el.addEventListener('click', e => { e.stopPropagation(); bloomFlower(el, text); });
+    scene.appendChild(el);
+
+    const entry = { id, el, y: -30, speed, done: false };
+    activeWords.push(entry);
+    requestAnimationFrame(() => { el.style.transition = 'opacity 0.8s'; el.style.opacity = '1'; });
+  }, delay);
+}
+
+function animateWords() {
+  const toRemove = [];
+  activeWords.forEach(w => {
+    if (w.done) return;
+    w.y += w.speed;
+    w.el.style.top = w.y + 'px';
+    if (w.y > window.innerHeight + 40) {
+      w.el.remove(); w.done = true; toRemove.push(w.id);
+    }
+  });
+  toRemove.forEach(id => {
+    const idx = activeWords.findIndex(w => w.id === id);
+    if (idx !== -1) activeWords.splice(idx, 1);
+  });
+  requestAnimationFrame(animateWords);
+}
+
+function spawnLoop() { spawnWord(); setTimeout(spawnLoop, Math.random() * 900 + 300); }
+spawnLoop();
+animateWords();
+
+// ════════════════════════════════════════════════════
+//  FLOR
+// ════════════════════════════════════════════════════
+const PETAL_PALETTES = [
+  ['#ff9eb5','#ffccd5','#ff6b8a','#ffd6e0'],
+  ['#ffe066','#fff3b0','#ffbc42','#f7d070'],
+  ['#b5ead7','#c7f2a4','#7ece9e','#a8d8b9'],
+  ['#c3b1e1','#dab6fc','#a06ab4','#e8c1f7'],
+  ['#ffcba4','#f9a875','#e07b39','#ffd9b3'],
+  ['#aee2ff','#c9edff','#72c8f5','#d4f0ff'],
+];
+
+function makePetalPath(rx, ry) {
+  return `M 0,0
+    C ${rx*0.4},${-ry*0.5} ${rx},${-ry*0.3} ${rx*0.6},${-ry}
+    C ${rx*0.2},${-ry*1.3} ${-rx*0.2},${-ry*1.3} ${-rx*0.6},${-ry}
+    C ${-rx},${-ry*0.3} ${-rx*0.4},${-ry*0.5} 0,0 Z`;
+}
+
+function buildFlowerSVG(palette) {
+  const size = 80, petalCount = 7, pr = 14, py = 28;
+  const cx = size/2, cy = size/2;
+  let petals = '';
+  for (let i = 0; i < petalCount; i++) {
+    const angle = (360/petalCount)*i;
+    const color = i%2===0 ? palette[0] : palette[1];
+    petals += `<g transform="translate(${cx},${cy}) rotate(${angle})">
+      <path d="${makePetalPath(pr,py)}" fill="${color}" stroke="${palette[2]}" stroke-width="0.8" opacity="0.92"/>
+    </g>`;
+  }
+  petals += `
+    <g transform="translate(${cx},${cy}) rotate(40) translate(16,10)">
+      <ellipse rx="7" ry="14" fill="#7bc47f" opacity="0.85" transform="rotate(-30)"/>
+    </g>
+    <g transform="translate(${cx},${cy}) rotate(-55) translate(16,10)">
+      <ellipse rx="6" ry="12" fill="#5ab065" opacity="0.75" transform="rotate(20)"/>
+    </g>
+    <circle cx="${cx}" cy="${cy}" r="10" fill="${palette[3]}" stroke="${palette[2]}" stroke-width="1"/>
+    <circle cx="${cx}" cy="${cy}" r="6"  fill="${palette[0]}" opacity="0.7"/>
+    <circle cx="${cx-2}" cy="${cy-2}" r="2" fill="rgba(255,255,255,0.5)"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${petals}</svg>`;
+}
+
+function bloomFlower(wordEl, text) {
+  const rect = wordEl.getBoundingClientRect();
+  const cx = rect.left + rect.width/2;
+  const cy = rect.top  + rect.height/2;
+
+  wordEl.style.transition = 'opacity 0.3s, transform 0.3s';
+  wordEl.style.opacity = '0';
+  wordEl.style.transform = 'scale(0.5)';
+  setTimeout(() => {
+    wordEl.remove();
+    const idx = activeWords.findIndex(w => w.el === wordEl);
+    if (idx !== -1) activeWords[idx].done = true;
+  }, 300);
+
+  const palette = PETAL_PALETTES[Math.floor(Math.random()*PETAL_PALETTES.length)];
+  const container = document.createElement('div');
+  container.className = 'flower-container';
+  container.style.left = cx+'px';
+  container.style.top  = cy+'px';
+  container.innerHTML  = buildFlowerSVG(palette);
+
+  const label = document.createElement('div');
+  label.className = 'flower-label';
+  label.textContent = text;
+  container.appendChild(label);
+  scene.appendChild(container);
+  spawnSparkles(cx, cy, palette[0]);
+  setTimeout(() => container.remove(), 7500);
+}
+
+function spawnSparkles(cx, cy, color) {
+  for (let i = 0; i < 10; i++) {
+    const s = document.createElement('div');
+    const angle = Math.random()*Math.PI*2;
+    const dist  = Math.random()*60+20;
+    const dx = Math.cos(angle)*dist, dy = Math.sin(angle)*dist;
+    const sz = Math.random()*5+3;
+    s.style.cssText = `position:absolute;width:${sz}px;height:${sz}px;border-radius:50%;
+      background:${color};left:${cx}px;top:${cy}px;transform:translate(-50%,-50%);
+      pointer-events:none;z-index:5;box-shadow:0 0 6px ${color};
+      transition:transform 0.6s cubic-bezier(0.2,0,0.8,1),opacity 0.6s ease-out;opacity:1;`;
+    document.body.appendChild(s);
+    requestAnimationFrame(() => {
+      s.style.transform = `translate(calc(-50% + ${dx}px),calc(-50% + ${dy}px)) scale(0.1)`;
+      s.style.opacity = '0';
+    });
+    setTimeout(() => s.remove(), 700);
+  }
+}
+</script>
+</body>
+</html>
